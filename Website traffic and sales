@@ -1,0 +1,113 @@
+select * from user_events limit 1000;
+
+--- define sales funnel and different stage
+with funnel_stage as(
+select 
+count(case when event_type='page_view' then user_id end) as stage_1_view,
+count(case when event_type='add_to_cart' then user_id end) as stage_2_cart,
+count(case when event_type='checkout_start' then user_id end) as stage_3_checkout,
+count(case when event_type='payment_info' then user_id end) as stage_4_payment,
+count(case when event_type='purchase' then user_id end) as stage_5_purchase
+from user_events
+WHERE event_date >= timestamp( DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY))
+)
+select * from funnel_stage;
+
+WITH funnel_stage AS (
+    SELECT
+        COUNT(DISTINCT CASE WHEN event_type = 'page_view' THEN user_id END) AS stage_1_view,
+        COUNT(DISTINCT CASE WHEN event_type = 'add_to_cart' THEN user_id END) AS stage_2_cart,
+        COUNT(DISTINCT CASE WHEN event_type = 'checkout_start' THEN user_id END) AS stage_3_checkout,
+        COUNT(DISTINCT CASE WHEN event_type = 'payment_info' THEN user_id END) AS stage_4_payment,
+        COUNT(DISTINCT CASE WHEN event_type = 'purchase' THEN user_id END) AS stage_5_purchase
+    FROM user_events
+    WHERE event_date > '2026-01-04'
+)
+SELECT *
+FROM funnel_stage;
+
+--- conversion rate through funnel
+
+WITH funnel_stage AS (
+    SELECT
+        COUNT(DISTINCT CASE WHEN event_type = 'page_view' THEN user_id END) AS stage_1_view,
+        COUNT(DISTINCT CASE WHEN event_type = 'add_to_cart' THEN user_id END) AS stage_2_cart,
+        COUNT(DISTINCT CASE WHEN event_type = 'checkout_start' THEN user_id END) AS stage_3_checkout,
+        COUNT(DISTINCT CASE WHEN event_type = 'payment_info' THEN user_id END) AS stage_4_payment,
+        COUNT(DISTINCT CASE WHEN event_type = 'purchase' THEN user_id END) AS stage_5_purchase
+    FROM user_events
+    WHERE event_date > '2026-01-04'
+)
+SELECT 
+stage_1_view,
+stage_2_cart,
+round(stage_2_cart*100/stage_1_view) as view_to_cart_rate,
+stage_3_checkout,
+round(stage_3_checkout*100/stage_2_cart) as checkout_to_cart_rate,
+stage_4_payment,
+round(stage_4_payment*100/stage_3_checkout) as payment_to_checkout_rate,
+stage_5_purchase,
+round(stage_5_purchase*100/stage_4_payment)as purchase_to_payment_rate
+FROM funnel_stage;
+
+---- funnel_by_source
+with source_funnel as(
+SELECT 
+	traffic_source,
+	COUNT(DISTINCT CASE WHEN event_type = 'page_view' THEN user_id END) AS views,
+	COUNT(DISTINCT CASE WHEN event_type = 'add_to_cart' THEN user_id END) AS cart,
+	COUNT(DISTINCT CASE WHEN event_type = 'purchase' THEN user_id END) AS purchase
+    FROM user_events
+    WHERE event_date > '2026-01-04'
+    group by traffic_source
+    )
+    select traffic_source, 
+    views,
+    round(cart*100/views) as cart_conversion_rate,
+    cart, 
+    round(purchase*100/cart) as purchase_conversion_rate,
+    purchase,
+    round(purchase*100/views) as views_to_purchase_conversion_rate
+    from source_funnel
+    order by purchase desc;
+    
+    --- time_convertion analaysis 
+    with user_journey as(
+SELECT 
+	user_id,
+	min(CASE WHEN event_type = 'page_view' THEN event_date END) AS views_time,
+	min( CASE WHEN event_type = 'add_to_cart' THEN event_date END) AS cart_time,
+	min( CASE WHEN event_type = 'purchase' THEN event_date END) AS purchase_time
+    FROM user_events
+    WHERE event_date >= '2026-01-04'
+    group by user_id
+    having 	purchase_time is not null
+    )
+    select count(*) as converted_user,
+    round(avg(timestampdiff(Minute,views_time,cart_time)))as avg_veiw_to_cart_time,
+    round(avg(timestampdiff(Minute,cart_time,purchase_time)))as avg_cart_to_purchase_time,
+    round(avg(timestampdiff(Minute,views_time,purchase_time)))as avg_total_time
+    
+    from user_journey;
+    
+    
+    --- revenue_analysis
+    with revenue_funnel as(
+SELECT 
+	COUNT(DISTINCT CASE WHEN event_type = 'page_view' THEN user_id END) AS total_visitors,
+	COUNT(DISTINCT CASE WHEN event_type = 'purchase' THEN user_id END) AS total_buyers,
+	sum(CASE WHEN event_type = 'purchase' THEN amount END) AS total_revenue,
+	sum(CASE WHEN event_type = 'purchase' THEN 1 END) AS total_orders
+
+    FROM user_events
+    WHERE event_date > '2026-01-04'
+    )
+    select 
+    total_visitors,
+    total_buyers,
+    round(total_revenue,2) as total_revenues,
+    total_orders,
+    round(total_revenue/total_orders,2) as order_value,
+    round(total_revenue/total_buyers,2) as revenueper_buyer,
+    round(total_revenue/total_visitors,2) as order_per_visitors
+    from revenue_funnel;
